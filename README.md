@@ -1,4 +1,4 @@
-# identify_true_hypomorphs
+# Putative hypomorph screen
 
 Triage a list of *suspected* variants down to the ones a **panel of 1-D readouts** most
 strongly corroborates, by finding readout value-ranges ("bands") that are **pure** in the
