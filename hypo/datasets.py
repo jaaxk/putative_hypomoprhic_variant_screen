@@ -79,6 +79,23 @@ def subsample_per_group(df, group_col, per_group, seed, total_max=None):
     return out
 
 
+def load_alphamissense(tsv_path):
+    """Parse an AlphaMissense per-gene TSV into {variant_str -> pathogenicity score}.
+    Variant key is '<aa1><position><aa2>' (e.g. 'Y3035S')."""
+    df = pd.read_csv(tsv_path, sep="\t")
+    cols = {c.strip(): c for c in df.columns}
+    a1 = cols.get("a.a.1")
+    pos = cols.get("position")
+    a2 = cols.get("a.a.2")
+    score = cols.get("pathogenicity score")
+    if None in (a1, pos, a2, score):
+        raise ValueError(f"AlphaMissense TSV missing expected columns; found {list(df.columns)}")
+    keys = df[a1].astype(str) + df[pos].astype(int).astype(str) + df[a2].astype(str)
+    out = dict(zip(keys, pd.to_numeric(df[score], errors="coerce")))
+    print(f"  AlphaMissense: {len(out)} variant scores from {tsv_path}")
+    return out
+
+
 def subsample_rows(df, max_rows, seed):
     """Random subsample of single-substitution rows, capped at max_rows."""
     df = df[df["mutant"].map(_is_single_sub)].copy()
