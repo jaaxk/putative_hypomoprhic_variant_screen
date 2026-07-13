@@ -45,7 +45,8 @@ dms_substitutions_csv: /scratch/jv2807/dms_data/datasets/DMS_substitutions.csv
 pb_metadata_csv: /scratch/jv2807/dms_data/datasets/pathogenic_benign_metadata.csv
 subsample:
   clinvar_max: 20000            # cap ClinVar training rows (multi-gene classifier)
-  per_gene_regression: 3000     # per selection type: cap rows PER dms_id (heavy per-gene subsample)
+  per_gene_regression: 150      # per selection type: rows PER dms_id (heavy per-gene subsample)
+  selection_type_max: 6000      # per selection type: pooled cap across all its assays
   seed: 0
 # Fresh ESM-C embeddings for the subsampled multi-gene training data (GPU stage 1b).
 training_embeddings_path: /scratch/jv2807/sounak_brca2/results/hypomorph_v2/training_embeddings.pkl

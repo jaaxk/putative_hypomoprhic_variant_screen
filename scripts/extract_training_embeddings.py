@@ -119,7 +119,8 @@ def main():
     for stype, path in cfg["selection_type_csvs"].items():
         print(f"Selection type '{stype}':")
         df = ds.load_selection_type(path, light=True)
-        df = ds.subsample_per_group(df, "dms_id", sub["per_gene_regression"], seed)
+        df = ds.subsample_per_group(df, "dms_id", sub["per_gene_regression"], seed,
+                                    total_max=sub.get("selection_type_max"))
         groups[stype] = _make_records(df, dms_seqs, "dms_id", make_windows, window_size,
                                       hypo_exclude=hypo_exclude)
         src_df[stype] = df

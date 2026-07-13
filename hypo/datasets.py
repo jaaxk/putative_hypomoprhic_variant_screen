@@ -66,12 +66,17 @@ def _is_single_sub(mutant):
     return isinstance(mutant, str) and bool(_SINGLE_SUB_RX.match(mutant.strip()))
 
 
-def subsample_per_group(df, group_col, per_group, seed):
-    """Keep at most `per_group` single-substitution rows per group (e.g. per dms_id)."""
+def subsample_per_group(df, group_col, per_group, seed, total_max=None):
+    """Keep at most `per_group` single-substitution rows per group (e.g. per dms_id), then
+    optionally cap the pooled total at `total_max` (random subsample). This bounds the GPU
+    cost for selection types with many assays while keeping per-assay balance."""
     df = df[df["mutant"].map(_is_single_sub)].copy()
     out = (df.groupby(group_col, group_keys=False)
              .apply(lambda g: g.sample(n=min(len(g), per_group), random_state=seed)))
-    return out.reset_index(drop=True)
+    out = out.reset_index(drop=True)
+    if total_max is not None and len(out) > total_max:
+        out = out.sample(n=total_max, random_state=seed).reset_index(drop=True)
+    return out
 
 
 def subsample_rows(df, max_rows, seed):
