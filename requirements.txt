@@ -1,3 +1,4 @@
+# CPU analysis stage + tests
 numpy
 pandas
 scipy
@@ -6,3 +7,8 @@ pyarrow
 matplotlib
 pyyaml
 pytest
+tqdm
+# GPU embedding stage (provided by the dms_contrastive Singularity overlay)
+torch
+transformers
+fair-esm

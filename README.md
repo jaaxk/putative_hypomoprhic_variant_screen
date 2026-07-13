@@ -1,152 +1,128 @@
 # identify_true_hypomorphs
 
-Finds embedding dimensions that carry a **pure, high-support signal** for a small set
-of suspected-positive variants against a much larger unlabeled background, and uses
-those dimensions to flag which suspected positives are corroborated by the embedding
-space vs. which look indistinguishable from background.
+Triage a list of *suspected* variants down to the ones a **panel of 1-D readouts** most
+strongly corroborates, by finding readout value-ranges ("bands") that are **pure** in the
+suspected class and that also capture a known-true anchor.
 
-Built for BRCA2 hypomorph triage (a curated panel of variants suspected to have a
-partial-loss-of-function/hypomorphic phenotype, screened against ESM-C and a trained
-contrastive projection head), but the analysis code has no gene- or model-specific
-knowledge — it only consumes a standardized embeddings+labels table (see
-[Input format](#input-format)).
+Built for BRCA2 hypomorph triage: we have ~135 panel-C suspected hypomorphs, exactly one
+literature-confirmed hypomorph (**Y3035S**), and a background of confidently pathogenic
+and benign BRCA2 variants. If some readout has a value band that is almost all hypomorphs
+*and* contains Y3035S, the other variants in that band are strong experimental candidates.
+The analysis code is gene-agnostic — point the config at another gene's files to reuse it.
 
-## Why this works here
+## Idea
 
-With only ~135 suspected positives against ~4000 background variants, a **pure**
-region in some dimension — e.g. "dimension 73 > 0.4 catches 22 variants, 21 of which
-are suspected positives" — is a strong, meaningful signal. That precision would be
-unremarkable in a balanced dataset; here it's the whole point. The flip side is
-multiple comparisons: screening ~1000+ dimensions x many thresholds against a
-small positive class will turn up "pure" regions by chance alone if you don't correct
-for it. This repo's core design is built around that tension:
+For every 1-D readout (see [Readout battery](#readout-battery)) we quantile-bin the
+values and sweep every contiguous two-sided band `[lo, hi]`. A band that holds at least
+`min_targets` hypomorphs is scored by the **Wilson lower bound of hypomorph precision**
+(hypo / all in band); we also report hypo-vs-pathogenic precision, the raw hypo:non-hypo
+ratio, per-class counts, and whether the anchor (Y3035S) is in the band. Readouts are
+ranked by that Wilson bound. An advisory **per-family permutation p-value / FDR** flags
+bands likely to be chance (with `min_targets` small and thousands of readouts, some pure
+bands appear by chance). Finally each hypomorph gets a **corroboration score** = how many
+independent readout families' best pure band it falls into, producing a shortlist.
 
-1. **Screen** every dimension of every embedding space for the threshold that
-   maximizes a support-gated purity score (`src/purity.py`).
-2. **Validate** each candidate against two independent robustness checks
-   (`src/validate.py`) before trusting it:
-   - a **permutation test** that shuffles labels many times and rescreens everything
-     each time, giving a null distribution of "the best purity you'd find by chance
-     with this many dimensions and this sample size" — so each rule's p-value is
-     already corrected for the whole multiple-comparisons family, not treated as an
-     isolated test;
-   - **split-half replication**: does the same fixed rule still hold up when the
-     positive class is randomly halved, repeatedly?
-3. **Call** each suspected positive `confirmed` only if it satisfies validated rules
-   from at least two *independent* dimensions, or `discard`/ambiguous otherwise
-   (`src/rules.py`).
+## Pipeline (two stages)
 
-## Input format
-
-A single Parquet (or CSV) file with columns:
+The work splits into a GPU embedding stage and a CPU analysis stage.
 
 ```
-variant_id, gene, label, <space>_0, <space>_1, ..., <space>_{D-1}, ...
+GPU  stage 1   scripts/extract_variant_features.py     slurm/extract_embeddings.sbatch
+     stage 1b  scripts/extract_training_embeddings.py  slurm/extract_training_embeddings.sbatch
+CPU  stage 2a  scripts/build_training_artifacts.py  }  slurm/run_analysis.sbatch
+     stage 2b  scripts/run_hypomorph_screen.py      }
 ```
 
-- `variant_id`: any string identifier, unique per row.
-- `gene`: free-text label (not used by the algorithm; carried through for bookkeeping).
-- `label`: binary, `1` = suspected positive (e.g. suspected hypomorph), `0` =
-  background/other/unlabeled.
-- Any number of embedding spaces, each a contiguous run of `<prefix>_<i>` columns
-  (`i` = `0..D-1`). `src/data.py` discovers spaces from column-name prefixes, so a
-  file can carry one embedding space or several (e.g. a raw model embedding and a
-  learned projection) and both get screened.
+- **Stage 1 (GPU)** embeds the BRCA2 feature set (3-class universe + the OrganismalFitness
+  assay variants) with **ESM-C, ESM2, and ESM-1b**, storing mut/wt mean-pooled embeddings,
+  masked-marginal LLR, and the ESM-C contrastive **projection**. `window_size=1000` matches
+  the projection checkpoint and ESM's context limit.
+- **Stage 1b (GPU)** embeds a **subsample** of the multi-gene training data (ClinVar +
+  the 5 ProteinGym selection types) with ESM-C, so classifiers/probes/centroids can be
+  fit in the same space. WT sequences are reconstructed from ProteinGym/ClinVar metadata.
+- **Stage 2a (CPU)** fits the readout models (classifiers, regression probes, hi/lo
+  centroids) over the ESM-C delta and the projection (+ ESM2/ESM-1b delta for the
+  BRCA2-intrinsic centroids). Only the 135 suspected hypomorphs are excluded from training.
+- **Stage 2b (CPU)** assembles the readout matrix, runs the band sweep + permutation null,
+  writes the ranked table, top-20 jitter plots, and the corroboration shortlist.
 
-This repo does not generate that file. For BRCA2, it's produced by
-`dms_contrastive/inference/export_hypomorph_embeddings.py` (see
-[Generating the BRCA2 input](#generating-the-brca2-input) below) — a script that
-knows about ESM-C, the trained projection head, and BRCA2's variant/FASTA files.
-Adding a new gene means writing an equivalent small export script over there (or
-adapting that one); nothing in this repo changes.
-
-## Usage
+Run it:
 
 ```bash
-pip install -r requirements.txt   # or use the dms_contrastive Singularity overlay,
-                                   # which already has every dependency here
-python scripts/run_purity_screen.py --config configs/brca2_panelC.yaml
+sbatch slurm/extract_embeddings.sbatch          configs/brca2_panelC.yaml --force
+sbatch slurm/extract_training_embeddings.sbatch configs/brca2_panelC.yaml --force
+# once both GPU jobs finish:
+sbatch slurm/run_analysis.sbatch                configs/brca2_panelC.yaml --force
 ```
 
-On the cluster, `slurm/run_purity_screen.sh [config_path]` runs the same thing as a
-Slurm job (CPU-only; reuses the `dms_contrastive` Singularity overlay). The whole
-screen is pure numpy/pandas/scipy — no GPU, no ESM-C, no model weights are touched
-here.
+## Readout battery
 
-Outputs land in `<output_dir>` (from the config):
-- `pure_rules_ranked.csv` — every candidate rule that cleared `min_support`, with
-  precision, Wilson lower bound, permutation p-value, and validation status.
-- `variant_calls.csv` — one row per variant: how many distinct validated rules it
-  satisfies, which ones, and its final call (`confirmed` / `discard` / `background`).
-- `report.md` — a short human-readable summary with the top validated rules.
-- `plots/*.png` — hypomorph-vs-background distribution plots for the top validated
-  rules, with the chosen threshold marked.
+Each readout is one scalar per variant; the `family` tag drives the per-family null and
+de-correlated corroboration.
 
-### Config
+| family | readouts | ESM models |
+|---|---|---|
+| `rawdim_<model>` | each dimension of the mut-wt delta embedding | ESM-C, ESM2, ESM-1b |
+| `projdim` | each dimension of the 256-d contrastive projection | ESM-C only |
+| `classifier` | decision score of linear classifiers: ClinVar path/benign (multi-gene), BRCA2-OF hi/lo quartile, Sounak BRCA2 path/benign — over ESM-C delta **and** projection | ESM-C only |
+| `regressor` | predicted value of ridge probes: BRCA2-OF + 5 selection types (per-assay z-scored) — over delta **and** projection | ESM-C only |
+| `distance` | cosine & euclidean to each hi/lo centroid + signed hi→lo axis, for {WT, OF-BRCA2, Sounak-BRCA2, 5 selection types, ClinVar}; plus ‖delta‖ | ESM-C full; ESM2/ESM-1b for WT / OF-BRCA2 / Sounak-BRCA2 only |
+| `llr` | ESM masked-marginal log-likelihood ratio | ESM-C, ESM2, ESM-1b |
+| `alphamissense` | AlphaMissense pathogenicity score | n/a |
 
-See `configs/brca2_panelC.yaml` for the full set of knobs with inline explanations:
-`min_support`, `confidence` (Wilson bound), `n_permutations`, split-half seeds and
-tolerance fractions, `alpha` (validation significance cutoff), and
-`min_rules_for_confirmed`.
+**Tiering:** ESM-C gets the full battery (its cached/computable training data supports the
+learned readouts). ESM2/ESM-1b — which lack multi-gene training embeddings — contribute
+only BRCA2-intrinsic readouts (raw dims, LLR, and distances to WT / OF-BRCA2 / Sounak-BRCA2
+centroids computed from BRCA2 variants alone).
 
-### Adding a new gene / use case
+## Outputs (`results/<name>/`)
 
-1. Produce a Parquet file in the [input format](#input-format) above for the new
-   gene — embeddings for your suspected-positive list plus a background pool, labeled
-   0/1.
-2. Copy `configs/brca2_panelC.yaml` to a new file, point `embeddings_path` at your new
-   file, adjust `min_support`/`output_dir`/etc. as appropriate for your dataset size.
-3. `python scripts/run_purity_screen.py --config configs/<your_new_config>.yaml`.
-
-No code changes needed.
-
-## Generating the BRCA2 input
-
-`dms_contrastive/inference/export_hypomorph_embeddings.py` builds
-`brca2_variant_embeddings.parquet` by:
-- reusing the projections + raw ESM-C embeddings already cached in
-  `brca2_embeddings.pkl` for the 6k DMS dataset's missense variants (background,
-  `label=0`) — no re-embedding;
-- reusing cached embeddings for any suspected-hypomorphic variant (panel-C list,
-  `label=1`) already present in that cache, and running a fresh ESM-C + projection
-  pass only for the (possibly zero) ones that aren't;
-- excluding suspected-hypomorphic variants from the background pool, so a known
-  positive is never also counted as a negative;
-- computing the "raw ESM-C" feature as `mut_embs_raw - wt_embs_raw` (the mutation's
-  effect on the embedding), not the raw mutant embedding alone — the raw embedding is
-  dominated by *where* in the protein a variant sits rather than the *effect* of the
-  substitution, and the delta is the same quantity the projection head itself
-  consumes as input.
-
-Run via `dms_contrastive/slurm/run_export_hypomorph_embeddings.sh` (needs the
-`dms_contrastive` Singularity overlay + GPU only if new variants need embedding).
+- `ranked_readouts.csv` — every readout's best band: edges, per-class counts, precision
+  (vs-all and vs-path), ratio, Wilson LB, `perm_p`, `fdr_q`, `anchor_in_band`, `of_sensitive`.
+- `plots/rankNN_*.png` — top-20 jitter plots: variants at their readout value with y-jitter,
+  coloured hypo=yellow / pathogenic=red / benign=blue, **Y3035S in black on top**, pure band shaded.
+- `variant_corroboration.csv` — per variant: `family_vote`, contributing families, `topk_hits`.
+- `hypomorph_shortlist.csv` — the 135 hypomorphs ranked by corroboration (anchor flagged).
+- `report.md` — human summary: top readouts + shortlist.
 
 ## Methodology notes / judgment calls
 
-- **Wilson lower bound over raw precision.** A rule with 20/20 hits (exactly at the
-  support floor) is noisier than one with 40/42; raw precision alone can't tell them
-  apart, but the Wilson bound naturally discounts small samples.
-- **"Confirmed" requires ≥2 independent (distinct-dimension) validated rules**, not
-  just one. This is a conservative choice — it trades recall of true positives for
-  confidence in the ones that are confirmed. `min_rules_for_confirmed` is
-  configurable if you want a different trade-off.
-- **The permutation test is a family-wise (max-statistic) test**, not a per-rule
-  marginal test: for each of the `n_permutations` label shuffles, only the single
-  best score across *all* dimensions/thresholds is kept, forming the null. This
-  directly targets "what's the best purity I could find on pure noise, given this
-  many things I'm testing" — the actual multiple-comparisons risk here.
-- **Split-half replication uses a relaxed floor**, not the exact same `min_support`/
-  precision (a random half of ~135 positives can't be expected to hit the exact same
-  numbers as the full set). `split_half_support_frac` and
-  `split_half_precision_floor_frac` control that slack; see the config for defaults.
+- **Wilson lower bound, not raw precision** — a 5/5 band is noisier than 40/42; the Wilson
+  bound discounts small samples so ranking prefers the reliable band. (`hypo/purity.py`)
+- **Quantile bins** — ESM delta dimensions are heavy-tailed; equal-width bins would pile
+  ~all variants into one bin, so bins are equal-frequency (`n_bins` configurable, default 100).
+- **`min_targets=5`** — deliberately small (we expect only a few true hypomorphs in a pure
+  pocket); the permutation `perm_p`/`fdr_q` columns are how you tell real bands from chance.
+- **Purity vs-all is the rank statistic; vs-pathogenic is reported alongside** — hypomorphs
+  sit near pathogenics on damage axes, so a band pure vs benign can still be full of
+  pathogenics. Watch `precision_path` to see true hypomorph-vs-pathogenic separation.
+- **Leakage** — only the 135 suspected hypomorphs are excluded from every training set;
+  BRCA2 pathogenic/benign variants remain in training (per project decision), so
+  classifier/probe readouts fit their background in-sample and may be mildly optimistic —
+  the held-out hypomorphs (incl. Y3035S) are the honest signal.
+- **OF domain mismatch** — the OrganismalFitness (Erwood) assay covers ~aa 388–2654 while
+  panel-C spans ~2479–3216, so OF-derived readouts extrapolate for the upper half of the
+  panel. Those readouts are tagged `of_sensitive`; treat them cautiously there.
+- **Corroboration counts distinct families**, not raw bands, so a single correlated concept
+  (e.g. OF as dim+classifier+probe+centroid) can't dominate the score.
+- **Y3035S is reported, never gated** — n=1 has no statistical power; band membership is
+  evidence to read, not a filter.
 
 ## Tests
 
 ```bash
-python -m pytest tests/
+python -m pytest tests/     # inside the dms_contrastive Singularity overlay
 ```
 
-Synthetic tests cover: the Wilson bound's known values and its small-sample
-discounting behavior, that a deliberately separable dimension is recovered with the
-expected precision/support, that pure-noise dimensions never validate (the
-permutation gate actually gates), and that strong synthetic signal does validate.
+Covers the Wilson bound, the prefix-sum band sweep vs a brute-force reference, quantile
+binning edge cases, the permutation null gating signal vs noise, and a synthetic
+end-to-end run of the stage-2b screen (sweep → significance → corroboration → report).
+
+## Environment
+
+CPU stages and tests reuse the `dms_contrastive` Singularity overlay
+(`/scratch/jv2807/dms_singularity/dms_contrastive.ext3`), which already has numpy/pandas/
+scipy/scikit-learn/torch/transformers. GPU stages additionally load ESM-C
+(`Synthyra/ESMplusplus_large`), ESM2 (`facebook/esm2_t33_650M_UR50D`) and ESM-1b
+(`facebook/esm1b_t33_650M_UR50S`), and the trained projection head at
+`/scratch/jv2807/dms_contrastive_results/BEST_clinvar2_nolora_5epochs`.
