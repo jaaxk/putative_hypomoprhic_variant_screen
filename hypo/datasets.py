@@ -37,12 +37,46 @@ def load_of_brca2(of_csv, dms_id):
     return sub[["mutant", "DMS_score", "DMS_score_bin"]].reset_index(drop=True)
 
 
-def load_clinvar(clinvar_csv, drop_gene_uniprot=None, light=True):
-    """Load the multi-gene ClinVar path/benign table. `DMS_score_bin`/`DMS_bin_score`
-    encodes the label. Optionally drop a gene (by uniprot_id) to avoid same-gene leakage."""
-    df = load_selection_type(clinvar_csv, light=light)
-    if drop_gene_uniprot:
-        before = len(df)
-        df = df[df["uniprot_id"] != drop_gene_uniprot].copy()
-        print(f"  ClinVar: dropped {before - len(df)} rows for uniprot_id={drop_gene_uniprot}")
+def load_clinvar(clinvar_csv, light=True):
+    """Load the multi-gene ClinVar path/benign table. `DMS_score_bin` encodes the label."""
+    return load_selection_type(clinvar_csv, light=light).reset_index(drop=True)
+
+
+# --- WT target sequences (to reconstruct training variants without mutated_sequence) ---
+_SINGLE_SUB_RX = None
+
+
+def load_target_seqs_dms(dms_substitutions_csv):
+    """DMS_id -> target_seq (WT) from the ProteinGym metadata."""
+    df = pd.read_csv(dms_substitutions_csv, usecols=["DMS_id", "target_seq"])
+    return dict(zip(df["DMS_id"], df["target_seq"]))
+
+
+def load_target_seqs_uniprot(pb_metadata_csv):
+    """UniProt_ID -> target_seq (WT) for ClinVar genes."""
+    df = pd.read_csv(pb_metadata_csv, usecols=["UniProt_ID", "target_seq"])
+    return dict(zip(df["UniProt_ID"], df["target_seq"]))
+
+
+def _is_single_sub(mutant):
+    import re
+    global _SINGLE_SUB_RX
+    if _SINGLE_SUB_RX is None:
+        _SINGLE_SUB_RX = re.compile(r"^[A-Z]\d+[A-Z]$")
+    return isinstance(mutant, str) and bool(_SINGLE_SUB_RX.match(mutant.strip()))
+
+
+def subsample_per_group(df, group_col, per_group, seed):
+    """Keep at most `per_group` single-substitution rows per group (e.g. per dms_id)."""
+    df = df[df["mutant"].map(_is_single_sub)].copy()
+    out = (df.groupby(group_col, group_keys=False)
+             .apply(lambda g: g.sample(n=min(len(g), per_group), random_state=seed)))
+    return out.reset_index(drop=True)
+
+
+def subsample_rows(df, max_rows, seed):
+    """Random subsample of single-substitution rows, capped at max_rows."""
+    df = df[df["mutant"].map(_is_single_sub)].copy()
+    if len(df) > max_rows:
+        df = df.sample(n=max_rows, random_state=seed)
     return df.reset_index(drop=True)

@@ -40,13 +40,15 @@ selection_type_csvs:
   Binding: /scratch/jv2807/dms_data/datasets/Binding.csv
   Activity: /scratch/jv2807/dms_data/datasets/Activity.csv
   Expression: /scratch/jv2807/dms_data/datasets/Expression.csv
-# Cached ESM-C mean embeddings for the multi-gene training data (built by dms_contrastive).
-esmc_embedding_cache_dir: /scratch/jv2807/dms_data/embeddings
+# WT target sequences for reconstructing training variants (avoids loading mutated_sequence).
+dms_substitutions_csv: /scratch/jv2807/dms_data/datasets/DMS_substitutions.csv
+pb_metadata_csv: /scratch/jv2807/dms_data/datasets/pathogenic_benign_metadata.csv
 subsample:
-  clinvar_max: 40000            # cap ClinVar training rows (multi-gene classifier)
-  projection_trainset_frac: 0.5 # fraction of the projection train set for centroids/classifier
-  per_gene_regression: 3000     # per selection type: cap embedded rows (heavy per-gene subsample)
+  clinvar_max: 20000            # cap ClinVar training rows (multi-gene classifier)
+  per_gene_regression: 3000     # per selection type: cap rows PER dms_id (heavy per-gene subsample)
   seed: 0
+# Fresh ESM-C embeddings for the subsampled multi-gene training data (GPU stage 1b).
+training_embeddings_path: /scratch/jv2807/sounak_brca2/results/hypomorph_v2/training_embeddings.pkl
 artifacts_path: /scratch/jv2807/sounak_brca2/results/hypomorph_v2/artifacts.pkl
 
 # --- AlphaMissense ---
