@@ -28,9 +28,9 @@ _repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _repo_root not in sys.path:
     sys.path.insert(0, _repo_root)
 
-from src.io_variants import load_universe, parse_variant
-from src.datasets import load_of_brca2
-from src.features import embeddings_gpu as eg
+from hypo.io_variants import load_universe, parse_variant
+from hypo.datasets import load_of_brca2
+from hypo.features import embeddings_gpu as eg
 
 
 def parse_args():

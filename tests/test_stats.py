@@ -7,8 +7,8 @@ _repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _repo_root not in sys.path:
     sys.path.insert(0, _repo_root)
 
-from src.bands import BinnedReadout, sweep_readout
-from src.stats import (
+from hypo.bands import BinnedReadout, sweep_readout
+from hypo.stats import (
     permutation_null_by_family, perm_p_value, benjamini_hochberg, assign_significance,
 )
 

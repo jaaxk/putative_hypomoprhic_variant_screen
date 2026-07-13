@@ -7,10 +7,10 @@ _repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _repo_root not in sys.path:
     sys.path.insert(0, _repo_root)
 
-from src.bands import (
+from hypo.bands import (
     quantile_bin_edges, assign_bins, BinnedReadout, sweep_readout, band_membership,
 )
-from src.purity import wilson_lower_bound
+from hypo.purity import wilson_lower_bound
 
 
 def _brute_best_band(binned, y_hypo, y_path, y_benign, min_targets, confidence):

@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from src.purity import wilson_lower_bound
+from hypo.purity import wilson_lower_bound
 
 # Cache of upper-triangular (lo, hi) index grids keyed by B, so we don't rebuild them
 # for every readout/permutation.

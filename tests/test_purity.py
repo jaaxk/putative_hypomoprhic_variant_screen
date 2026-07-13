@@ -7,7 +7,7 @@ _repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _repo_root not in sys.path:
     sys.path.insert(0, _repo_root)
 
-from src.purity import wilson_lower_bound, scan_dimension, screen_all_dimensions
+from hypo.purity import wilson_lower_bound, scan_dimension, screen_all_dimensions
 
 
 def test_wilson_lower_bound_matches_known_value():
