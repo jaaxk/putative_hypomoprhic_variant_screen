@@ -1,5 +1,6 @@
 results/
 data/
+slurm/logs/
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
